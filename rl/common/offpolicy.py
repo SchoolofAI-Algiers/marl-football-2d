@@ -80,6 +80,8 @@ def train(args, algo_name, build):
         next_obs, rew, term, trunc, infos = env.step(act)
         adder.add(obs, act, rew, real_next_obs(next_obs, infos, term | trunc), term, trunc)
         tracker.update(infos)
+        if hasattr(algo, "end_episodes") and (term | trunc).any():
+            algo.end_episodes(term | trunc)
         obs, step = next_obs, step + args.num_envs
 
         if step >= args.learning_starts:

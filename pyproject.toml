@@ -9,13 +9,14 @@ dependencies = [
   "numpy",
   "pygame",
   "pydantic",
-  "pymunk>=6.11.1",
   "gymnasium>=1.0.0",
   "pettingzoo>=1.24.0",
   "ray[rllib]>=2.40",
   "setuptools<70",
   "tensorboard",
   "gputil>=1.4.0",
+  "matplotlib",
+  "pytest",
 ]
 
 [build-system]

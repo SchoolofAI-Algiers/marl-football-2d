@@ -18,7 +18,8 @@ def load_policy(run_dir, checkpoint="model_best.pt", device="cpu"):
     else:
         module = {"sac": "rl.sac.train", "ddpg": "rl.ddpg.train"}[algo]
         Actor = __import__(module, fromlist=["Actor"]).Actor
-        actor = Actor(ckpt["obs_dim"], ckpt["act_dim"], ckpt["hidden"])
+        extra = {"squash": ckpt["squash"]} if "squash" in ckpt else {}
+        actor = Actor(ckpt["obs_dim"], ckpt["act_dim"], ckpt["hidden"], **extra)
         norm = lambda o: o
     actor.load_state_dict(ckpt["actor"])
     actor.eval()
