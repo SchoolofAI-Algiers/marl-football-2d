@@ -61,7 +61,6 @@ def main_curves():
         ax.set_ylim(0, 1.02)
         ax.axhline(0.496, color="0.4", lw=0.7, ls=":")
         ax.grid(alpha=0.25, lw=0.4)
-    axes[0].text(6e4, 0.52, "scripted (corners)", fontsize=5.5, color="0.35")
     axes[0].legend(frameon=False, loc="upper left")
     fig.savefig(f"{OUT}/fig_main.pdf", bbox_inches="tight")
 
@@ -93,7 +92,8 @@ def ablations():
     ax.set_xlabel("environment steps (M)")
     ax.xaxis.set_major_formatter(MILLIONS)
     for ax in axes:
-        ax.set_ylim(0, 1.02)
+        ax.set_ylim(0, 1.32)
+        ax.set_yticks(np.linspace(0, 1, 6))
         ax.grid(alpha=0.25, lw=0.4)
         ax.legend(frameon=False, loc="upper left", fontsize=5.2, handlelength=1.8)
     fig.savefig(f"{OUT}/fig_ablation.pdf", bbox_inches="tight")

@@ -61,25 +61,25 @@ All learners are compact PyTorch implementations in the style of~\cite{huang2022
 \begin{table}[t]
 \centering\scriptsize
 \setlength{\tabcolsep}{3pt}
-\begin{tabular}{lcccc}
+\begin{tabular}{lccccc}
 \toprule
- & steps & held-out success & time to goal & steps to 80\% \\
+ & steps & held-out success & val.-sel. & goal time & to 80\% \\
 \midrule
-Scripted, centre & -- & 8.2\% & 19.3\,s & -- \\
-Scripted, corners & -- & 49.6\% & 8.1\,s & -- \\
-PPO & 30M & XX.X & XX.X & XX.X \\
-SAC & 3M & XX.X & XX.X & XX.X \\
-DDPG & 3M & XX.X & XX.X & XX.X \\
+Scripted, centre & -- & 8.2\% & -- & 19.3\,s & -- \\
+Scripted, corners & -- & 49.6\% & -- & 8.1\,s & -- \\
+PPO & 30M & 88.2$\pm$5.6\% {\scriptsize[94/89/82]} & 86.0\% & 12.0\,s & 10.0M (3/3) \\
+SAC & 3M & 96.4$\pm$3.0\% {\scriptsize[93/96/99]} & 99.0\% & 9.8\,s & 900k (3/3) \\
+DDPG & 3M & 36.2$\pm$33.3\% {\scriptsize[44/61/3/0/73]} & 53.9\% & 19.8\,s & 1.3M (2/5) \\
 \bottomrule
 \end{tabular}
 \vspace{-3pt}
-\caption{500 held-out episodes: mean$\pm$std over seeds [per seed]; time to goal over successes; median steps until validation success (3-eval moving average) first reaches 80\% (seeds that did).}
+\caption{500 held-out episodes, final policies: mean$\pm$std over seeds [per seed]. Val.-sel.: mean success of the checkpoint with the best validation success. Goal time over successful episodes. To 80\%: median steps until validation success (3-eval moving average) first reaches 80\%, over the seeds that did.}
 \label{tab:results}
 \end{table}
 
-\textbf{All three learners solve the task.} Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident. Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+\textbf{Main result} (Fig.~\ref{fig:main}, Table~\ref{tab:results}). SAC is the most sample-efficient and reliable learner: every seed passes 80\% validation success before 1M steps. PPO needs ${\sim}10{\times}$ more samples, but they are cheap (30M CPU steps in under 3\,h, vs.\ 3.8\,h for SAC's 3M). DDPG is seed-sensitive and degrades after peaking: two of five seeds hit 100\% validation success, then fell to 26\% (recovering) and 56\%; the other three peaked at 68\%, 28\% and 16\%. Checkpoint selection on validation success thus matters for DDPG (mean 36\% $\to$ 53.9\%) but not for PPO or SAC.
 
-\textbf{Learned behaviour} (Fig.~\ref{fig:traj}). PPO and SAC converge to the same strategy. The striker reaches the ball on a curved path that ends facing the goal, then strikes once at full power into the corner away from the keeper, from 10--15\,m. This is the scripted corner-shooter's plan, but executed more reliably and without privileged state.
+\textbf{Learned behaviour} (Fig.~\ref{fig:traj}). PPO and SAC converge to the same strategy. The striker reaches the ball on a curved path that ends facing the goal, then strikes once at full power into the corner away from the keeper, from 10--15\,m: the scripted corner-shooter's plan, executed more reliably and without privileged state. DDPG instead dribbles to the goal-area edge and finishes with several short pokes (${\approx}20$\,s per goal).
 \textbf{Ablations} (Fig.~\ref{fig:ablation}). (a) PPO with $\gamma$-weighted shaping never scores. Both seeds reach a held-out return of $6.8$ with \emph{no} goals, earned purely from the drift term. Sparse rewards learn slowly and unreliably (43\% and 0\% after 10M steps), while difference shaping reaches 85\% and 63\%. (b) No DDPG variant exceeded a few percent until OU noise was added.
 
 \begin{figure}[t]
@@ -93,4 +93,4 @@ DDPG & 3M & XX.X & XX.X & XX.X \\
 
 
 \section{Discussion}
-The earlier failures came less from the algorithms than from an exploitable reward, action bounds that are ill-posed for Gaussian policies, and physics bugs. Once those are fixed, time limits are handled correctly and the shaping has the right form, PPO and SAC need only standard settings. DDPG is the outlier. Its local, deterministic search over a learned critic needs the actor kept off saturation, temporally correlated exploration for acceleration-controlled bodies, and a regularised critic, and even then it remains seed-sensitive. \textbf{Limitations:} one task, a scripted keeper, few seeds, and one seed per rung of the DDPG ablation. \textbf{Next:} replace the keeper with a learned one (self-play) and scale to $N$v$N$, which the team-frame interface already supports.
+The earlier failures came less from the algorithms than from an exploitable reward, action bounds that are ill-posed for Gaussian policies, and physics bugs. With those fixed, correct time-limit handling and the right shaping form, PPO and SAC need only standard settings. DDPG is the outlier. Its local, deterministic search over a learned critic needs the actor kept off saturation, temporally correlated exploration for acceleration-controlled bodies, and a regularised critic, and even then it remains seed-sensitive. \textbf{Limitations:} one task, a scripted keeper, few seeds. \textbf{Next:} replace the keeper with a learned one (self-play) and scale to $N$v$N$, which the team-frame interface already supports.

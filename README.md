@@ -20,7 +20,7 @@ A 2D football simulator for multi-agent reinforcement learning research. The env
 
 - [tests/](tests/) — pytest suite for the environment ([test_env.py](tests/test_env.py)) plus a CUDA availability check.
 
-- [paper/](paper/) — LaTeX sources and figures.
+- [paper/](paper/) — 2-page report ([main.pdf](paper/main.pdf)): environment audit and DDPG/PPO/SAC on `keeper`. Held-out success: SAC 96%, PPO 88%, DDPG 36% (54% with validation-selected checkpoints). Rebuild with `python paper/figures.py && python paper/fill.py`, then pdflatex/bibtex in `paper/`; `fill.py` writes `main.tex`/`body.tex` from the `*.in.tex` templates and `runs/final_eval_*.csv`.
 
 - [playground/](playground/) — Jupyter notebooks for manual scripting, physics tuning, and stadium-size scaling experiments.
 
