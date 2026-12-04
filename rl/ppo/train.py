@@ -7,6 +7,7 @@ import torch
 import torch.nn as nn
 
 from rl.common.envs import make_env
+from rl.common.transfer import load_padded
 from rl.common.evaluate import evaluate
 from rl.common.logger import EpisodeTracker, Logger, seed_everything
 from rl.common.vec import make_vec_env, real_next_obs
@@ -16,6 +17,10 @@ def parse():
     p = argparse.ArgumentParser()
     p.add_argument("--env-id", default="gym:Pendulum-v1")
     p.add_argument("--env-kwargs", default="{}", help="JSON dict forwarded to make_env")
+    p.add_argument("--init", default=None, help="checkpoint to warm-start actor, log std and obs stats from")
+    p.add_argument("--critic-warmup", type=int, default=0, help="initial iterations with value-only updates")
+    p.add_argument("--init-log-std", type=float, default=None, help="override the warm-started log std (re-open exploration)")
+    p.add_argument("--eval-env-kwargs", default=None, help="JSON dict for evaluation envs (default: --env-kwargs)")
     p.add_argument("--total-timesteps", type=int, default=1_000_000)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--run-name", default="run")
@@ -99,6 +104,7 @@ def main():
     seed_everything(args.seed)
     dev = torch.device(args.device)
     env_kwargs = json.loads(args.env_kwargs)
+    eval_kwargs = env_kwargs if args.eval_env_kwargs is None else json.loads(args.eval_env_kwargs)
     env = make_vec_env([make_env(args.env_id, args.seed + i, **env_kwargs) for i in range(args.num_envs)], args.num_workers)
     obs_dim, act_dim = env.single_observation_space.shape[0], env.single_action_space.shape[0]
     N, T = args.num_envs, args.num_steps
@@ -107,6 +113,12 @@ def main():
     agent = Agent(obs_dim, act_dim, args.hidden, args.log_std_init).to(dev)
     opt = torch.optim.Adam(agent.parameters(), lr=args.lr, eps=1e-5)
     obs_rms, ret_rms, ret = RunningMeanStd((obs_dim,)), RunningMeanStd(), np.zeros(N)
+    if args.init:
+        ckpt = load_padded(args.init, obs_dim)
+        agent.actor.load_state_dict(ckpt["actor"])
+        agent.log_std.data.copy_(ckpt["log_std"] if args.init_log_std is None else torch.full_like(agent.log_std, args.init_log_std))
+        if args.norm_obs:
+            obs_rms.mean, obs_rms.var, obs_rms.count = ckpt["obs_rms"]["mean"], ckpt["obs_rms"]["var"], ckpt["obs_rms"]["count"]
     logger, tracker = Logger("ppo", args.run_name, args), EpisodeTracker()
 
     def norm_obs(o):
@@ -200,7 +212,8 @@ def main():
                     v_loss = 0.5 * torch.max((v - f_ret[i]) ** 2, (vc - f_ret[i]) ** 2).mean()
                 else:
                     v_loss = 0.5 * ((v - f_ret[i]) ** 2).mean()
-                loss = pg_loss - args.ent_coef * ent.mean() + args.vf_coef * v_loss
+                actor_on = float(it > args.critic_warmup)
+                loss = actor_on * (pg_loss - args.ent_coef * ent.mean()) + args.vf_coef * v_loss
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(agent.parameters(), args.max_grad_norm)
@@ -220,7 +233,7 @@ def main():
             print(f"step {step} sps {sps:.0f} train_ret {tr.get('train/return', float('nan')):.1f} kl {m['loss/approx_kl']:.4f} ev {ev_var:.2f} std {m['policy/action_std']:.2f}", flush=True)
         if step >= next_eval or it == n_updates:
             next_eval += args.eval_every
-            ev = evaluate(act_fn, args.env_id, args.eval_episodes, 10_000, **env_kwargs)
+            ev = evaluate(act_fn, args.env_id, args.eval_episodes, 10_000, **eval_kwargs)
             logger.log({"eval/return": ev["return"], "eval/success_rate": ev["success_rate"], "eval/length": ev["length"]}, step)
             print(f"  eval@{step}: return {ev['return']:.1f} +- {ev['return_std']:.1f} success {ev['success_rate']:.2f}", flush=True)
             if ev["return"] > best:

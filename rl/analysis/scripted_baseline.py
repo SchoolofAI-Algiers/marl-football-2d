@@ -34,6 +34,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--episodes", type=int, default=500)
     p.add_argument("--seed", type=int, default=123_456)
+    p.add_argument("--env-id", default="keeper")
     args = p.parse_args()
     from rl.common.envs import make_env
     from gymnasium.vector import AutoresetMode, SyncVectorEnv
@@ -43,7 +44,7 @@ def main():
         n_envs = min(16, args.episodes)
         quota = [args.episodes // n_envs + (i < args.episodes % n_envs) for i in range(n_envs)]
         for i in range(n_envs):
-            env = make_env("keeper", args.seed + i)()
+            env = make_env(args.env_id, args.seed + i)()
             act, sign = make_striker(offset)(env)
             obs, _ = env.reset(seed=args.seed + i)
             for ep in range(quota[i]):

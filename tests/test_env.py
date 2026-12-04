@@ -309,7 +309,7 @@ def test_rotated_swapped_state_evolves_to_rotated_equivalent_state(seed):
 
 # ---------------------------------------------------------------- 6. reward shaping
 
-@pytest.mark.parametrize("name", ["open_goal", "keeper"])
+@pytest.mark.parametrize("name", ["open_goal", "keeper", "defender"])
 @pytest.mark.parametrize("seed", [0, 1])
 def test_shaping_telescopes_to_potential_difference(name, seed):
     env = tasks.make(name, max_game_time=4.0, reward_weights={"goal": 10.0, "gamma": 1.0})
@@ -361,7 +361,7 @@ def test_different_seeds_give_different_initial_states():
     assert not np.array_equal(o1, o2)
 
 
-@pytest.mark.parametrize("name", ["open_goal", "keeper"])
+@pytest.mark.parametrize("name", ["open_goal", "keeper", "defender"])
 def test_task_observations_are_float32_in_declared_box(name):
     env = tasks.make(name)
     space = env.observation_space
@@ -383,3 +383,20 @@ def test_pettingzoo_parallel_api():
         pytest.skip("pettingzoo.test unavailable")
     env = FootballEnv(team_size=2, opponent="agents")
     parallel_api_test(env, num_cycles=50)
+
+
+def test_unequal_teams_name_and_index_players_consistently():
+    env = FootballEnv(team_size=1, opponent="agents", opponent_size=2)
+    assert env.possible_agents == ["team0_player0", "team1_player0", "team1_player1"]
+    assert [env._index(a) for a in env.possible_agents] == [0, 1, 2]
+    assert list(env.teams) == [0, 1, 1]
+    obs, _ = env.reset(seed=0)
+    assert all(o.shape == (7 * 3 + 17,) for o in obs.values())
+
+
+def test_defender_task_has_keeper_and_goal_side_defender():
+    env = tasks.make("defender")
+    env.reset(seed=0)
+    w = env.unwrapped.env.world
+    assert w.pos.shape == (3, 2)
+    assert w.pos[1, 0] > w.pos[2, 0] > w.ball_pos[0]  # keeper behind defender behind ball

@@ -34,17 +34,22 @@ def draw_pitch(ax, env):
 def rollout(env, act, seed):
     obs, _ = env.reset(seed=seed)
     w = env.env.world
-    track = {"striker": [w.pos[0].copy()], "ball": [w.ball_pos.copy()], "keeper": [w.pos[-1].copy()], "kicks": []}
+    track = {"striker": [w.pos[0].copy()], "ball": [w.ball_pos.copy()], "keeper": [w.pos[1:2].copy()],
+             "defender": [w.pos[2:3].copy()], "kicks": []}
     done, info = False, {}
     while not done:
         obs, _, term, trunc, info = env.step(act(obs[None])[0])
         done = term or trunc
         track["striker"].append(w.pos[0].copy())
-        track["keeper"].append(w.pos[-1].copy())
+        track["keeper"].append(w.pos[1:2].copy())
+        track["defender"].append(w.pos[2:3].copy())
         track["ball"].append(w.ball_pos.copy())
         if info["kicked"]:
             track["kicks"].append(w.pos[0].copy())
-    return {k: np.array(v) for k, v in track.items()}, info
+    track = {k: np.array(v) for k, v in track.items()}
+    for k in ("keeper", "defender"):  # (T, 1, 2) if present, else (T, 0, 2)
+        track[k] = track[k][:, 0] if track[k].shape[1] else None
+    return track, info
 
 
 def main():
@@ -61,8 +66,9 @@ def main():
         track, info = rollout(env, act, args.seed + k)
         draw_pitch(ax, env.env)
         ax.plot(*track["striker"].T, color="#c0392b", lw=1.2, label="striker")
-        if env.env.num_players == 2:
-            ax.plot(*track["keeper"].T, color="#2c6fbb", lw=1.2, label="keeper")
+        for k, color in (("keeper", "#2c6fbb"), ("defender", "#8e44ad")):
+            if track[k] is not None:
+                ax.plot(*track[k].T, color=color, lw=1.2, label=k)
         ax.plot(*track["ball"].T, color="#e6a700", lw=1.0, ls="--", label="ball")
         ax.scatter(*track["striker"][0], color="#c0392b", s=12, zorder=3)
         ax.scatter(*track["ball"][0], color="#e6a700", s=12, zorder=3)

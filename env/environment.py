@@ -33,6 +33,7 @@ class FootballEnv(ParallelEnv):
         terminate_on_goal: end the episode at the first goal instead of restarting play.
         reward_weights: overrides for {"goal", "ball_proximity", "ball_progress", "gamma"}.
         pitch_players: number of players the pitch is sized for (defaults to the players on it).
+        opponent_size: players in team 1 (defaults to team_size).
     """
 
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": C.FPS, "name": "football_2d_v1"}
@@ -47,6 +48,7 @@ class FootballEnv(ParallelEnv):
         terminate_on_goal: bool = False,
         reward_weights: Optional[Dict[str, float]] = None,
         pitch_players: Optional[float] = None,
+        opponent_size: Optional[int] = None,
     ):
         super().__init__()
         assert render_mode is None or render_mode in self.metadata["render_modes"]
@@ -66,8 +68,9 @@ class FootballEnv(ParallelEnv):
         assert callable(self._spawn), f"unknown spawn {spawn!r}"
 
         num_teams = 1 if self._opponent_mode == "none" else 2
-        self.num_players = team_size * num_teams
-        self.teams = np.repeat(np.arange(num_teams), team_size)
+        self.opponent_size = 0 if num_teams == 1 else (opponent_size or team_size)
+        self.num_players = team_size + self.opponent_size
+        self.teams = np.repeat([0, 1], [team_size, self.opponent_size])
         pitch_players = pitch_players or (self.num_players if num_teams == 2 else 1.5 * self.num_players)
         self.dimensions = get_dimensions(pitch_players)
         self.physics = get_physics(pitch_players)
@@ -87,7 +90,7 @@ class FootballEnv(ParallelEnv):
                             "ball_progress": C.BALL_PROGRESS_WEIGHT, "gamma": C.SHAPING_GAMMA}
         self.rewards_cfg.update(reward_weights or {})
 
-        names = [f"team{t}_player{i}" for t in range(num_teams) for i in range(team_size)]
+        names = [f"team{t}_player{i}" for t, n in enumerate((team_size, self.opponent_size)) for i in range(n)]
         self._names = names
         self.possible_agents = names if self._opponent_mode == "agents" else names[:team_size]
         self._opponent_names = names[team_size:] if self._opponent_mode == "policy" else []
@@ -257,7 +260,7 @@ class FootballEnv(ParallelEnv):
 
     def _index(self, agent: str) -> int:
         team, idx = agent.split("_")
-        return int(team[4:]) * self.team_size + int(idx[6:])
+        return int(team[4:]) * self.team_size + int(idx[6:])  # team 1 players follow team 0
 
     # --- rendering ---
 

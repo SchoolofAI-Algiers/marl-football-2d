@@ -128,6 +128,57 @@ def trajectories():
     fig.savefig(f"{OUT}/fig_traj.pdf", bbox_inches="tight")
 
 
+def defender():
+    """Striker vs keeper + defender: learning from scratch vs warm-started from the keeper-task policy."""
+    fig, axes = plt.subplots(1, 2, figsize=(6.2, 2.0), gridspec_kw={"wspace": 0.25})
+    panels = ((axes[0], "SAC / DDPG", 1e6 * 2, (
+                  ("SAC scratch", ["runs/sac/def_s0"], C["SAC"], ":", 0),
+                  ("SAC transfer", ["runs/sac/tr_s0", "runs/sac/tr_s1"], C["SAC"], "-", 0),
+                  ("DDPG scratch", ["runs/ddpg/def_s0"], C["DDPG"], ":", 0),
+                  ("DDPG transfer", ["runs/ddpg/tr_s0", "runs/ddpg/tr_s1"], C["DDPG"], "-", 0))),
+              (axes[1], "PPO", 25e6, (
+                  ("PPO scratch", ["runs/ppo/def_s0", "runs/ppo/def_s0_cont"], C["PPO"], ":", 15e6),
+                  ("PPO transfer", ["runs/ppo/tr_s0"], C["PPO"], "-", 0))))
+    for ax, title, max_step, curves in panels:
+        for label, runs, color, ls, offset in curves:
+            xs, ys = [], []
+            for k, run in enumerate(runs):
+                if not os.path.exists(f"{run}/progress.csv"):
+                    continue
+                st, v = load(run, TAG)
+                xs.append(st + (offset if k else 0))  # second run of "scratch" PPO continues the first
+                ys.append(smooth(v, 3))
+            if not xs:
+                continue
+            if offset:  # concatenated continuation
+                ax.plot(np.concatenate(xs), np.concatenate(ys), color=color, ls=ls, lw=1.1, label=label)
+            else:
+                grid = np.linspace(5e4, max_step, 200)
+                mean, std, _ = group_runs(runs, grid)
+                band(ax, grid, mean, std, color, f"{label} (n={len(xs)})", ls)
+        ax.axhline(0.283, color="0.4", lw=0.7, ls="--")
+        ax.set_title(title, fontsize=7)
+        ax.set_xlabel("environment steps (M)")
+        ax.xaxis.set_major_formatter(MILLIONS)
+        ax.set_ylim(0, 0.8)
+        ax.grid(alpha=0.25, lw=0.4)
+        ax.legend(frameon=False, loc="upper left", fontsize=5.5)
+    axes[0].set_ylabel("eval success rate (full-speed defender)")
+    axes[0].text(0.02, 0.295, "scripted corner-shooter", transform=axes[0].get_yaxis_transform(), fontsize=5.5, color="0.35")
+    fig.savefig(f"{OUT}/fig_defender.pdf", bbox_inches="tight")
+    fig.savefig(f"{OUT}/fig_defender.png", bbox_inches="tight", dpi=200)
+
+
+def group_runs(runs, grid, k=3):
+    ys = []
+    for run in runs:
+        if os.path.exists(f"{run}/progress.csv"):
+            s, v = load(run, TAG)
+            ys.append(np.interp(grid, s, smooth(v, k), left=np.nan, right=np.nan))
+    ys = np.array(ys)
+    return np.nanmean(ys, 0), np.nanstd(ys, 0), len(ys)
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     which = sys.argv[1:] or ["main", "ablation", "traj"]
@@ -137,4 +188,6 @@ if __name__ == "__main__":
         ablations()
     if "traj" in which:
         trajectories()
+    if "defender" in which:
+        defender()
     print("figures written to", OUT)

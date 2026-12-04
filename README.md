@@ -7,7 +7,7 @@ A 2D football simulator for multi-agent reinforcement learning research. The env
 - [env/](env/) — the continuous-physics football environment.
   - [environment.py](env/environment.py): `FootballEnv`, the PettingZoo `ParallelEnv`. Supports single-team rollouts (`opponent=None`), self-play (`opponent="agents"`), and play against a fixed policy (`opponent=callable`).
   - [engine.py](env/engine.py): rigid-body player and ball dynamics with collisions, friction, kicks, and goal detection.
-  - [tasks.py](env/tasks.py): single-agent Gymnasium tasks `open_goal` and `keeper`.
+  - [tasks.py](env/tasks.py): single-agent Gymnasium tasks `open_goal`, `keeper` and `defender` (keeper + a goal-side defender that tackles and clears; SAC warm-started from its `keeper` policy reaches ~69% held-out vs 28% for the scripted corner-shooter).
   - [opponents.py](env/opponents.py): scripted opponents (`make_random_opponent`, `make_noop_opponent`, `make_keeper_opponent`).
   - [config.py](env/config.py): stadium dimensions, physics constants, and default reward weights.
   - [schema.py](env/schema.py), [simulation.py](env/simulation.py), [utils.py](env/utils.py): pydantic models and scaling helpers.
@@ -93,6 +93,7 @@ tensorboard --logdir runs
 
 - Outputs go to `runs/<algo>/<run>/`: `progress.csv` (long format: `step,tag,value`), TensorBoard events, `config.json`, and `model.pt` / `model_best.pt`.
 - `--env-id gym:<id>` (e.g. `gym:Pendulum-v1`) runs any Gymnasium env, rescaled to `[-1, 1]`, for sanity checks.
+- `--init <run>/model.pt` warm-starts a 1v1 policy on a task with more players (zero-weight inputs for the new players, see [rl/common/transfer.py](rl/common/transfer.py)); `--eval-env-kwargs` separates evaluation from training env settings.
 - SAC and DDPG share [rl/common/offpolicy.py](rl/common/offpolicy.py): GPU replay buffer and CUDA-graph-captured updates (`--no-cudagraph` to disable). Run `--help` on each trainer for all flags.
 
 ### Analysis

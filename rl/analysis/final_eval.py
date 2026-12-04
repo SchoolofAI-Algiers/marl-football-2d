@@ -22,7 +22,7 @@ def main():
     rows = []
     for run in args.runs:
         act = load_policy(run, args.checkpoint)
-        env_id, env_kwargs = act.config["env_id"], json.loads(act.config["env_kwargs"])
+        env_id, env_kwargs = act.config["env_id"], json.loads(act.config.get("eval_env_kwargs") or act.config["env_kwargs"])
         ev = evaluate(act, env_id, args.episodes, args.seed, **env_kwargs)
         algo = run.rstrip("/").split("/")[-2]
         rows.append({"run": run, "algo": algo, "env_id": env_id, "seed": act.config["seed"], **ev})
