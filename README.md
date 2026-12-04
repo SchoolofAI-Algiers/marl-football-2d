@@ -4,7 +4,14 @@ A 2D football simulator for multi-agent reinforcement learning research. The env
 
 ## Status: preliminary work
 
-Report: [docs/paper/main.pdf](docs/paper/main.pdf) (2 pages). Videos: [docs/media/](docs/media/).
+Report: [docs/paper/main.pdf](docs/paper/main.pdf) (2 pages). Background papers: [References](#references).
+
+| `keeper`: PPO, SAC, DDPG on the same episodes | `defender`: SAC (top), PPO (bottom) |
+|---|---|
+| ![keeper](docs/media/compare.gif) | ![defender](docs/media/defender.gif) |
+| [mp4](docs/media/compare.mp4) | [mp4](docs/media/defender.mp4) |
+
+The striker is red; the keeper and defender are blue. Videos play at 2× real time.
 
 - **Environment audited and fixed.** The original version had an exploitable kick reward, `[0,1]` action bounds, non-mass-weighted collisions, broken team mirroring and time limits reported as termination. 45+ tests in [tests/](tests/) now check the physics and rules.
 - **`keeper` task** (striker vs scripted goalkeeper). Success on 500 held-out episodes: SAC 96%, PPO 88% (3 seeds each), DDPG 36% (5 seeds, unstable). A scripted striker with privileged state scores 50%.
@@ -134,3 +141,12 @@ python -m pytest tests/
 
 - Setup instructions: [SETUP.md](SETUP.md).
 - Contribution workflow and branching rules: [CONTRIBUTION.md](CONTRIBUTION.md).
+
+## References
+
+- PPO: Schulman et al., *Proximal Policy Optimization Algorithms*, 2017. [arXiv:1707.06347](https://arxiv.org/abs/1707.06347)
+- SAC: Haarnoja et al., *Soft Actor-Critic: Off-Policy Maximum Entropy Deep RL with a Stochastic Actor*, ICML 2018. [arXiv:1801.01290](https://arxiv.org/abs/1801.01290)
+- DDPG: Lillicrap et al., *Continuous Control with Deep Reinforcement Learning*, ICLR 2016. [arXiv:1509.02971](https://arxiv.org/abs/1509.02971)
+- Inverting gradients: Hausknecht & Stone, *Deep Reinforcement Learning in Parameterized Action Space*, ICLR 2016. [arXiv:1511.04143](https://arxiv.org/abs/1511.04143)
+- CleanRL: Huang et al., *CleanRL: High-quality Single-file Implementations of Deep RL Algorithms*, JMLR 2022. [arXiv:2111.08819](https://arxiv.org/abs/2111.08819)
+- Reward shaping: Ng, Harada & Russell, *Policy Invariance under Reward Transformations*, ICML 1999 (not on arXiv).
