@@ -2,25 +2,40 @@
 
 A 2D football simulator for multi-agent reinforcement learning research. The environment follows the [PettingZoo](https://pettingzoo.farama.org/) Parallel API, exposes single-agent [Gymnasium](https://gymnasium.farama.org/) tasks, and ships with compact PyTorch trainers for PPO, SAC and DDPG.
 
+## Status: preliminary work
+
+Report: [docs/paper/main.pdf](docs/paper/main.pdf) (2 pages). Videos: [docs/media/](docs/media/).
+
+- **Environment audited and fixed.** The original version had an exploitable kick reward, `[0,1]` action bounds, non-mass-weighted collisions, broken team mirroring and time limits reported as termination. 45+ tests in [tests/](tests/) now check the physics and rules.
+- **`keeper` task** (striker vs scripted goalkeeper). Success on 500 held-out episodes: SAC 96%, PPO 88% (3 seeds each), DDPG 36% (5 seeds, unstable). A scripted striker with privileged state scores 50%.
+- **`defender` task** (keeper plus a goal-side defender). From scratch, all learners stay below the scripted striker (28%). SAC warm-started from its `keeper` policy (`--init`) reaches 69% (2 seeds); PPO stays near 20% and DDPG fails.
+- **Lessons:**
+  - Use difference-form shaping `Φ(s')−Φ(s)`. The γ-form pays a striker that never moves, and PPO converged to never scoring.
+  - DDPG needs inverting gradients, a LayerNorm critic, 3-step returns and OU noise.
+  - Bootstrap at truncation (time limit), not at termination.
+- **Open:** more seeds at equal compute budgets, learned opponents (self-play), and N-vs-N multi-agent training in [marl/](marl/).
+
+Trained checkpoints live in `runs/`, which is not in git; ask for them, or retrain with the commands below (1–4 h each on a laptop GPU).
+
 ## Components
 
 - [env/](env/) — the continuous-physics football environment.
   - [environment.py](env/environment.py): `FootballEnv`, the PettingZoo `ParallelEnv`. Supports single-team rollouts (`opponent=None`), self-play (`opponent="agents"`), and play against a fixed policy (`opponent=callable`).
   - [engine.py](env/engine.py): rigid-body player and ball dynamics with collisions, friction, kicks, and goal detection.
-  - [tasks.py](env/tasks.py): single-agent Gymnasium tasks `open_goal`, `keeper` and `defender` (keeper + a goal-side defender that tackles and clears; SAC warm-started from its `keeper` policy reaches ~69% held-out vs 28% for the scripted corner-shooter).
-  - [opponents.py](env/opponents.py): scripted opponents (`make_random_opponent`, `make_noop_opponent`, `make_keeper_opponent`).
+  - [tasks.py](env/tasks.py): single-agent Gymnasium tasks `open_goal`, `keeper` and `defender`.
+  - [opponents.py](env/opponents.py): scripted opponents (random, no-op, `keeper_policy`, `defender_policy`, combined with `make_lineup`).
   - [config.py](env/config.py): stadium dimensions, physics constants, and default reward weights.
   - [schema.py](env/schema.py), [simulation.py](env/simulation.py), [utils.py](env/utils.py): pydantic models and scaling helpers.
 
 - [rl/](rl/) — single-agent training and analysis in plain PyTorch.
   - [rl/ppo/](rl/ppo/), [rl/sac/](rl/sac/), [rl/ddpg/](rl/ddpg/): one `train.py` per algorithm.
-  - [rl/common/](rl/common/): env factory, vectorized envs, logger, evaluation, policy loading, GPU replay buffer, CUDA-graph helper.
-  - [rl/analysis/](rl/analysis/): `final_eval`, `curves`, `trajectories`.
+  - [rl/common/](rl/common/): env factory, vectorized envs, logger, evaluation, policy loading, GPU replay buffer, CUDA-graph helper, policy transfer (`transfer.py`).
+  - [rl/analysis/](rl/analysis/): `final_eval`, `curves`, `trajectories`, `video`, `scripted_baseline`.
   - The earlier RLlib-based PPO/SAC scripts were replaced; they remain in git history.
 
 - [tests/](tests/) — pytest suite for the environment ([test_env.py](tests/test_env.py)) plus a CUDA availability check.
 
-- [paper/](paper/) — 2-page report ([main.pdf](paper/main.pdf)): environment audit and DDPG/PPO/SAC on `keeper`. Held-out success: SAC 96%, PPO 88%, DDPG 36% (54% with validation-selected checkpoints). Rebuild with `python paper/figures.py && python paper/fill.py`, then pdflatex/bibtex in `paper/`; `fill.py` writes `main.tex`/`body.tex` from the `*.in.tex` templates and `runs/final_eval_*.csv`.
+- [docs/](docs/) — [paper/](docs/paper/) (LaTeX source, figures, `figures.py` regenerates them from `runs/`) and [media/](docs/media/) (policy videos).
 
 - [playground/](playground/) — Jupyter notebooks for manual scripting, physics tuning, and stadium-size scaling experiments.
 
@@ -30,9 +45,9 @@ A 2D football simulator for multi-agent reinforcement learning research. The env
 
 ## Environment at a glance
 
-`FootballEnv(team_size, opponent, spawn, max_game_time, terminate_on_goal, reward_weights, pitch_players, render_mode)`
+`FootballEnv(team_size, opponent, spawn, max_game_time, terminate_on_goal, reward_weights, pitch_players, opponent_size, render_mode)`
 
-- **Agents.** `team{0,1}_player{i}` (PettingZoo IDs). Set `team_size` for `NvN` matches. `opponent` is `None`, `"agents"` or a callable policy controlling team 1.
+- **Agents.** `team{0,1}_player{i}` (PettingZoo IDs). Set `team_size` for `NvN` matches (`opponent_size` for unequal teams). `opponent` is `None`, `"agents"` or a callable policy controlling team 1.
 - **Spawn.** `spawn` is `"kickoff"`, `"random"` or a callable `(rng, env) -> (positions, orientations, ball_pos, ball_vel)`; it is also used to restart play after a goal. `pitch_players` sizes the pitch for a given number of players.
 - **Team frame.** Each team observes the pitch in its own frame: team 1 sees the world rotated by 180 degrees, so every team sees itself attacking right and one policy can play either side. Actions are body-relative and need no mirroring.
 - **Observation.** `Box(-1, 1)` float32 vector per agent: 7 features per player (position, velocity, cos, sin of heading, angular velocity; self first, then teammates, then opponents), ball (position, velocity; 4), ego-frame ball (bearing cos/sin, distance, relative velocity; 5), ego opponent goal (bearing cos/sin, distance; 3), ego own goal (3), can-kick flag (1), time left (1).
@@ -46,12 +61,13 @@ A 2D football simulator for multi-agent reinforcement learning research. The env
 
 - `open_goal`: Striker alone.
 - `keeper`: Striker vs a scripted Keeper standing in front of the goal.
+- `defender`: `keeper` plus a scripted Defender that marks goal-side of the ball, tackles within 2.5 m, and clears (only within 20 m of its goal; 0.85× speed). `defender_speed_range` randomizes its speed per episode.
 
 Spawn: the Striker anywhere in the left 60% of the pitch with a random heading, the ball at rest in the middle-attacking zone (at least 3 m from the Striker). Default rewards (`DEFAULT_REWARDS`): goal 10, ball proximity 1, ball progress 5, gamma 1. `info["is_success"]` is true when the Striker scores.
 
 ### Scripted opponents
 
-`random` (uniform actions), `noop` (does nothing), and `keeper` (tracks the ball between its goal and the ball, rushes and clears when the ball is close).
+`random` (uniform actions), `noop` (does nothing), `keeper` (tracks the ball between its goal and the ball, rushes and clears when the ball is close) and `defender` (see above). All act through the same observation/action interface as learners, so a learned policy can replace them.
 
 ## Quick start
 
@@ -87,7 +103,9 @@ print(info["is_success"])
 ```sh
 python -m rl.ppo.train --env-id keeper --device cpu --hidden 64 64 --run-name ppo_s0
 python -m rl.sac.train --env-id keeper --n-step 3 --utd 0.5 --batch-size 512 --run-name sac_s0
-python -m rl.ddpg.train --env-id keeper --invert-gradients --run-name ddpg_s0
+python -m rl.ddpg.train --env-id keeper --invert-gradients --critic-layernorm --n-step 3 --ou-theta 0.15 --run-name ddpg_s0
+# defender: warm-start SAC from a keeper policy
+python -m rl.sac.train --env-id defender --init runs/sac/sac_s0/model.pt --actor-delay 50000 --alpha 0.01 --n-step 3 --utd 0.5 --batch-size 512 --run-name sac_def_s0
 tensorboard --logdir runs
 ```
 
@@ -101,7 +119,9 @@ tensorboard --logdir runs
 ```sh
 python -m rl.analysis.final_eval --runs runs/sac/final_* runs/ppo/final_* --episodes 500   # runs/final_eval.csv
 python -m rl.analysis.curves --groups "PPO=runs/ppo/final_s*" "SAC=runs/sac/final_s*" --tag eval/success_rate --out fig.pdf
-python -m rl.analysis.trajectories --run runs/sac/final_s0 --episodes 4 --out paper/fig_traj.pdf
+python -m rl.analysis.trajectories --run runs/sac/final_s0 --episodes 4 --out traj.pdf
+SDL_VIDEODRIVER=dummy python -m rl.analysis.video --runs SAC=runs/sac/final_s2 PPO=runs/ppo/final_s0 --out docs/media/x.mp4
+python -m rl.analysis.scripted_baseline --env-id defender
 ```
 
 ## Tests

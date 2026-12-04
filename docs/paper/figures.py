@@ -1,4 +1,4 @@
-"""Regenerate the paper figures from runs/. Usage: python paper/figures.py"""
+"""Regenerate the paper figures from runs/. Usage (from the repo root): python docs/paper/figures.py [main ablation traj defender]"""
 import glob
 import os
 import sys
@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from rl.analysis.curves import load  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "figs")
@@ -130,13 +130,13 @@ def trajectories():
 
 def defender():
     """Striker vs keeper + defender: learning from scratch vs warm-started from the keeper-task policy."""
-    fig, axes = plt.subplots(1, 2, figsize=(6.2, 2.0), gridspec_kw={"wspace": 0.25})
-    panels = ((axes[0], "SAC / DDPG", 1e6 * 2, (
+    fig, axes = plt.subplots(1, 2, figsize=(3.45, 1.6), gridspec_kw={"wspace": 0.3})
+    panels = ((axes[0], "(a) SAC / DDPG", 1e6 * 2, (
                   ("SAC scratch", ["runs/sac/def_s0"], C["SAC"], ":", 0),
                   ("SAC transfer", ["runs/sac/tr_s0", "runs/sac/tr_s1"], C["SAC"], "-", 0),
                   ("DDPG scratch", ["runs/ddpg/def_s0"], C["DDPG"], ":", 0),
                   ("DDPG transfer", ["runs/ddpg/tr_s0", "runs/ddpg/tr_s1"], C["DDPG"], "-", 0))),
-              (axes[1], "PPO", 25e6, (
+              (axes[1], "(b) PPO", 25e6, (
                   ("PPO scratch", ["runs/ppo/def_s0", "runs/ppo/def_s0_cont"], C["PPO"], ":", 15e6),
                   ("PPO transfer", ["runs/ppo/tr_s0"], C["PPO"], "-", 0))))
     for ax, title, max_step, curves in panels:
@@ -160,11 +160,10 @@ def defender():
         ax.set_title(title, fontsize=7)
         ax.set_xlabel("environment steps (M)")
         ax.xaxis.set_major_formatter(MILLIONS)
-        ax.set_ylim(0, 0.8)
+        ax.set_ylim(0, 1.0)
         ax.grid(alpha=0.25, lw=0.4)
-        ax.legend(frameon=False, loc="upper left", fontsize=5.5)
-    axes[0].set_ylabel("eval success rate (full-speed defender)")
-    axes[0].text(0.02, 0.295, "scripted corner-shooter", transform=axes[0].get_yaxis_transform(), fontsize=5.5, color="0.35")
+        ax.legend(frameon=False, loc="upper left", fontsize=4.8, handlelength=1.8)
+    axes[0].set_ylabel("eval success rate")
     fig.savefig(f"{OUT}/fig_defender.pdf", bbox_inches="tight")
     fig.savefig(f"{OUT}/fig_defender.png", bbox_inches="tight", dpi=200)
 
