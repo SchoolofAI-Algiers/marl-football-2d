@@ -144,9 +144,17 @@ python -m pytest tests/
 
 ## References
 
-- PPO: Schulman et al., *Proximal Policy Optimization Algorithms*, 2017. [arXiv:1707.06347](https://arxiv.org/abs/1707.06347)
-- SAC: Haarnoja et al., *Soft Actor-Critic: Off-Policy Maximum Entropy Deep RL with a Stochastic Actor*, ICML 2018. [arXiv:1801.01290](https://arxiv.org/abs/1801.01290)
-- DDPG: Lillicrap et al., *Continuous Control with Deep Reinforcement Learning*, ICLR 2016. [arXiv:1509.02971](https://arxiv.org/abs/1509.02971)
-- Inverting gradients: Hausknecht & Stone, *Deep Reinforcement Learning in Parameterized Action Space*, ICLR 2016. [arXiv:1511.04143](https://arxiv.org/abs/1511.04143)
-- CleanRL: Huang et al., *CleanRL: High-quality Single-file Implementations of Deep RL Algorithms*, JMLR 2022. [arXiv:2111.08819](https://arxiv.org/abs/2111.08819)
-- Reward shaping: Ng, Harada & Russell, *Policy Invariance under Reward Transformations*, ICML 1999 (not on arXiv).
+Algorithms:
+- **PPO**: Schulman et al., *Proximal Policy Optimization Algorithms*, 2017. [arXiv:1707.06347](https://arxiv.org/abs/1707.06347)
+- **SAC**: Haarnoja et al., *Soft Actor-Critic: Off-Policy Maximum Entropy Deep RL with a Stochastic Actor*, ICML 2018. [arXiv:1801.01290](https://arxiv.org/abs/1801.01290)
+- **DDPG**: Lillicrap et al., *Continuous Control with Deep Reinforcement Learning*, ICLR 2016. [arXiv:1509.02971](https://arxiv.org/abs/1509.02971)
+- **TD3**: Fujimoto et al., *Addressing Function Approximation Error in Actor-Critic Methods*, ICML 2018. [arXiv:1802.09477](https://arxiv.org/abs/1802.09477). Explains DDPG's overestimation; the twin critics in our SAC come from here.
+- **Inverting gradients**: Hausknecht & Stone, *Deep Reinforcement Learning in Parameterized Action Space*, ICLR 2016. [arXiv:1511.04143](https://arxiv.org/abs/1511.04143). DDPG on RoboCup soccer; our DDPG fix.
+
+Reward shaping:
+- Ng, Harada & Russell, *Policy Invariance under Reward Transformations*, ICML 1999. [PDF](https://people.eecs.berkeley.edu/~russell/papers/icml99-shaping.pdf). The `γΦ(s')−Φ(s)` form and its invariance guarantee.
+- Wiewiora, *Potential-Based Shaping and Q-Value Initialization are Equivalent*, JAIR 2003. [arXiv:1106.5267](https://arxiv.org/abs/1106.5267)
+
+Implementations and environments:
+- **CleanRL**: Huang et al., *High-quality Single-file Implementations of Deep RL Algorithms*, JMLR 2022. [arXiv:2111.08819](https://arxiv.org/abs/2111.08819). The style of our trainers in `rl/`.
+- **Google Research Football**: Kurach et al., *A Novel Reinforcement Learning Environment*, AAAI 2020. [arXiv:1907.11180](https://arxiv.org/abs/1907.11180). The main related football RL environment.
