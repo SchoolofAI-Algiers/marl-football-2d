@@ -11,6 +11,8 @@ test.*
 
 # logs
 logs/*
+!logs/.gitkeep
 
 # coding agent
 .claude/
+runs/

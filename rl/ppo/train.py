@@ -1,255 +1,248 @@
-import os
-import warnings
-os.environ["PYTHONWARNINGS"] = "ignore::DeprecationWarning"
-os.environ["RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO"] = "0"
-warnings.filterwarnings("ignore", category=DeprecationWarning)
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
-os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
-os.environ["RAY_LOG_LEVEL"] = "fatal"
-
-from env.utils import fix_sdl
-fix_sdl()
-
-import uuid
-import logging
-logging.getLogger("ray").setLevel(logging.CRITICAL)
-
 import argparse
+import json
 import time
 
-import ray
-from ray.rllib.algorithms.ppo import PPOConfig
-from ray.rllib.algorithms.callbacks import DefaultCallbacks
-from ray.rllib.env.wrappers.pettingzoo_env import ParallelPettingZooEnv
-from ray.rllib.policy.policy import PolicySpec
-from ray.tune.registry import register_env
-from torch.utils.tensorboard import SummaryWriter
+import numpy as np
+import torch
+import torch.nn as nn
 
-from env.environment import FootballEnv
+from rl.common.envs import make_env
+from rl.common.transfer import load_padded
+from rl.common.evaluate import evaluate
+from rl.common.logger import EpisodeTracker, Logger, seed_everything
+from rl.common.vec import make_vec_env, real_next_obs
 
-_env_count = 0
 
-def env_creator(config):
-    global _env_count
-    render = config.get("render_mode", None) if _env_count == 0 else None
-    _env_count += 1
-    opponent_cfg = config.get("opponent", "agents")
-    opponent = None if opponent_cfg == "none" else opponent_cfg
-    env = FootballEnv(
-        team_size=config.get("team_size", 1),
-        opponent=opponent,
-        render_mode=render,
-        ball_placement=config.get("ball_placement", "center"),
-        max_game_time=config.get("max_game_time", None),
-    )
-    return ParallelPettingZooEnv(env)
-
-class FootballMetricsCallback(DefaultCallbacks):
-
-    def on_episode_end(self, *, episode, worker=None, env=None, **kwargs):
-        info = episode.last_info_for("team0_player0")
-        if info and "score" in info:
-            score = info["score"]
-            t0, t1 = score[0], score[1]
-            diff = t0 - t1
-            episode.custom_metrics["goals_scored_t0"] = t0
-            episode.custom_metrics["goals_conceded_t0"] = t1
-            episode.custom_metrics["goal_difference"] = diff
-            episode.custom_metrics["win"] = float(diff > 0)
-            episode.custom_metrics["draw"] = float(diff == 0)
-            episode.custom_metrics["loss"] = float(diff < 0)
-            episode.custom_metrics["reward_t0"] = episode.agent_rewards[("team0_player0", "shared")]
-
-        for agent_id in episode.get_agents():
-            agent_info = episode.last_info_for(agent_id)
-            if agent_info and "reward_components" in agent_info:
-                for comp, val in agent_info["reward_components"].items():
-                    episode.custom_metrics[f"rc_{comp}_{agent_id}"] = val
-
-def build_config(args):
-    return (
-        PPOConfig()
-        .api_stack(
-            enable_rl_module_and_learner=False,
-            enable_env_runner_and_connector_v2=False,
-        )
-        .environment(
-            env="football_selfplay",
-            env_config={
-                "team_size": 1,
-                "opponent": args.opponent,
-                "render_mode": "human" if args.render else None,
-                "ball_placement": args.ball_placement,
-                "max_game_time": args.max_game_time,
-            },
-        )
-        .framework("torch")
-        .multi_agent(
-            policies={"shared": PolicySpec()},
-            policy_mapping_fn=lambda agent_id, *args, **kwargs: "shared",
-        )
-        .env_runners(
-            num_env_runners=args.num_workers,
-            num_envs_per_env_runner=args.num_envs_per_worker,
-            rollout_fragment_length=args.rollout_fragment_length,
-            batch_mode="truncate_episodes",
-            sample_timeout_s=600,
-        )
-        .training(
-            gamma=args.gamma,
-            lr=args.lr,
-            lambda_=args.gae_lambda,
-            clip_param=args.clip_param,
-            entropy_coeff=args.entropy_coeff,
-            vf_loss_coeff=args.vf_loss_coeff,
-            num_epochs=args.num_epochs,
-            minibatch_size=args.minibatch_size,
-            train_batch_size=args.train_batch_size,
-            grad_clip=args.grad_clip,
-            vf_clip_param=args.vf_clip_param,
-        )
-        .callbacks(FootballMetricsCallback)
-        .reporting(
-            metrics_num_episodes_for_smoothing=100,
-            min_sample_timesteps_per_iteration=args.min_sample_timesteps,
-        )
-        .resources(num_gpus=args.num_gpus)
-    )
-
-def parse_args():
-    p = argparse.ArgumentParser(description="PPO training for 2D football")
-
-    g = p.add_argument_group("PPO hyperparameters")
-    g.add_argument("--gamma", type=float, default=0.99)
-    g.add_argument("--lr", type=float, default=3e-4)
-    g.add_argument("--gae-lambda", type=float, default=0.95)
-    g.add_argument("--clip-param", type=float, default=0.2)
-    g.add_argument("--entropy-coeff", type=float, default=0.01)
-    g.add_argument("--vf-loss-coeff", type=float, default=0.5)
-    g.add_argument("--num_epochs", type=int, default=10)
-    g.add_argument("--minibatch-size", type=int, default=128)
-    g.add_argument("--train-batch-size", type=int, default=4096)
-    g.add_argument("--grad-clip", type=float, default=0.5)
-    g.add_argument("--vf-clip-param", type=float, default=10.0)
-    g.add_argument("--rollout-fragment-length", type=int, default=256)
-
-    g = p.add_argument_group("infrastructure")
-    g.add_argument("--num-workers", type=int, default=0)
-    g.add_argument("--num-envs-per-worker", type=int, default=1)
-    g.add_argument("--num-gpus", type=float, default=1)
-
-    g = p.add_argument_group("run control")
-    g.add_argument("--stop-timesteps", type=int, default=12_800_000)
-    g.add_argument("--min-sample-timesteps", type=int, default=1280)
-    g.add_argument("--checkpoint-freq", type=int, default=100)
-    g.add_argument("--log-interval", type=int, default=50)
-    g.add_argument("--results-dir", type=str, default="logs/ppo")
-    g.add_argument("--experiment-name", type=str, default="test_run_" + uuid.uuid4().hex[:8])
-
-    g = p.add_argument_group("environment")
-    g.add_argument("--opponent", choices=["agents", "none"], default="none")
-    g.add_argument("--ball-placement", choices=["center", "random"], default="random")
-    g.add_argument("--max-game-time", type=float, default=128,
-                   help="Episode length in sim seconds (default: T => T x 10 steps)")
-    g.add_argument("--render", action="store_true",
-                   help="Render env during training (requires --num-workers 0)")
-
+def parse():
+    p = argparse.ArgumentParser()
+    p.add_argument("--env-id", default="gym:Pendulum-v1")
+    p.add_argument("--env-kwargs", default="{}", help="JSON dict forwarded to make_env")
+    p.add_argument("--init", default=None, help="checkpoint to warm-start actor, log std and obs stats from")
+    p.add_argument("--critic-warmup", type=int, default=0, help="initial iterations with value-only updates")
+    p.add_argument("--init-log-std", type=float, default=None, help="override the warm-started log std (re-open exploration)")
+    p.add_argument("--eval-env-kwargs", default=None, help="JSON dict for evaluation envs (default: --env-kwargs)")
+    p.add_argument("--total-timesteps", type=int, default=1_000_000)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--run-name", default="run")
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--num-envs", type=int, default=64)
+    p.add_argument("--num-workers", type=int, default=8)
+    p.add_argument("--num-steps", type=int, default=128)
+    p.add_argument("--hidden", type=int, nargs="+", default=[256, 256])
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--anneal-lr", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--gae-lambda", type=float, default=0.95)
+    p.add_argument("--update-epochs", type=int, default=10)
+    p.add_argument("--num-minibatches", type=int, default=8)
+    p.add_argument("--clip-coef", type=float, default=0.2)
+    p.add_argument("--clip-vloss", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--ent-coef", type=float, default=0.0)
+    p.add_argument("--vf-coef", type=float, default=0.5)
+    p.add_argument("--max-grad-norm", type=float, default=0.5)
+    p.add_argument("--target-kl", type=float, default=None)
+    p.add_argument("--log-std-init", type=float, default=-0.5)
+    p.add_argument("--norm-obs", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--norm-reward", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--eval-every", type=int, default=100_000)
+    p.add_argument("--eval-episodes", type=int, default=50)
     return p.parse_args()
 
+
+class RunningMeanStd:
+    def __init__(self, shape=()):
+        self.mean, self.var, self.count = np.zeros(shape), np.ones(shape), 1e-4
+
+    def update(self, x):
+        n, bm, bv = len(x), x.mean(0), x.var(0)
+        d, tot = bm - self.mean, self.count + n
+        self.mean = self.mean + d * n / tot
+        self.var = (self.var * self.count + bv * n + d**2 * self.count * n / tot) / tot
+        self.count = tot
+
+    def state(self):
+        return {"mean": self.mean, "var": self.var, "count": self.count}
+
+
+def layer(i, o, std=np.sqrt(2)):
+    l = nn.Linear(i, o)
+    nn.init.orthogonal_(l.weight, std)
+    nn.init.zeros_(l.bias)
+    return l
+
+
+def mlp(i, hidden, o, out_std):
+    layers = []
+    for h in hidden:
+        layers += [layer(i, h), nn.Tanh()]
+        i = h
+    return nn.Sequential(*layers, layer(i, o, out_std))
+
+
+class Agent(nn.Module):
+    def __init__(self, obs_dim, act_dim, hidden, log_std_init):
+        super().__init__()
+        self.actor = mlp(obs_dim, hidden, act_dim, 0.01)
+        self.critic = mlp(obs_dim, hidden, 1, 1.0)
+        self.log_std = nn.Parameter(torch.full((act_dim,), log_std_init))
+
+    def value(self, obs):
+        return self.critic(obs).squeeze(-1)
+
+    def dist(self, obs):
+        mean = self.actor(obs)
+        return torch.distributions.Normal(mean, self.log_std.clamp(-5, 1).exp().expand_as(mean))
+
+    def act(self, obs):
+        d = self.dist(obs)
+        a = d.sample()
+        return a, d.log_prob(a).sum(-1), self.value(obs)
+
+
 def main():
-    args = parse_args()
+    args = parse()
+    seed_everything(args.seed)
+    dev = torch.device(args.device)
+    env_kwargs = json.loads(args.env_kwargs)
+    eval_kwargs = env_kwargs if args.eval_env_kwargs is None else json.loads(args.eval_env_kwargs)
+    env = make_vec_env([make_env(args.env_id, args.seed + i, **env_kwargs) for i in range(args.num_envs)], args.num_workers)
+    obs_dim, act_dim = env.single_observation_space.shape[0], env.single_action_space.shape[0]
+    N, T = args.num_envs, args.num_steps
+    batch, mb = N * T, N * T // args.num_minibatches
 
-    ray.init()
-    register_env("football_selfplay", env_creator)
+    agent = Agent(obs_dim, act_dim, args.hidden, args.log_std_init).to(dev)
+    opt = torch.optim.Adam(agent.parameters(), lr=args.lr, eps=1e-5)
+    obs_rms, ret_rms, ret = RunningMeanStd((obs_dim,)), RunningMeanStd(), np.zeros(N)
+    if args.init:
+        ckpt = load_padded(args.init, obs_dim)
+        agent.actor.load_state_dict(ckpt["actor"])
+        agent.log_std.data.copy_(ckpt["log_std"] if args.init_log_std is None else torch.full_like(agent.log_std, args.init_log_std))
+        if args.norm_obs:
+            obs_rms.mean, obs_rms.var, obs_rms.count = ckpt["obs_rms"]["mean"], ckpt["obs_rms"]["var"], ckpt["obs_rms"]["count"]
+    logger, tracker = Logger("ppo", args.run_name, args), EpisodeTracker()
 
-    config = build_config(args)
-    algo = config.build_algo()
+    def norm_obs(o):
+        if not args.norm_obs:
+            return np.asarray(o, dtype=np.float32)
+        return np.clip((o - obs_rms.mean) / np.sqrt(obs_rms.var + 1e-8), -10, 10).astype(np.float32)
 
-    log_dir = os.path.join(args.results_dir, args.experiment_name)
-    checkpoint_dir = os.path.join(log_dir, "checkpoints")
-    os.makedirs(checkpoint_dir, exist_ok=True)
-    writer = SummaryWriter(log_dir=log_dir)
+    def tt(x):
+        return torch.as_tensor(x, dtype=torch.float32, device=dev)
 
-    print(f"Logging to: {log_dir}")
-    print(f"TensorBoard: tensorboard --logdir {log_dir}")
+    def act_fn(o):
+        with torch.no_grad():
+            return agent.actor(tt(norm_obs(o))).cpu().numpy()
 
-    iteration = 0
-    start_time = time.time()
+    def checkpoint():
+        return {"actor": agent.actor.state_dict(), "log_std": agent.log_std.data, "obs_rms": obs_rms.state() if args.norm_obs else None,
+                "norm_obs": args.norm_obs, "obs_dim": obs_dim, "act_dim": act_dim, "hidden": args.hidden}
 
-    try:
-        while True:
-            result = algo.train()
-            iteration += 1
+    b_obs = torch.zeros((T, N, obs_dim), device=dev)
+    b_act = torch.zeros((T, N, act_dim), device=dev)
+    b_logp, b_rew, b_done, b_val = (torch.zeros((T, N), device=dev) for _ in range(4))
 
-            timesteps_total = result.get("timesteps_total", 0)
-            if timesteps_total >= args.stop_timesteps:
+    raw, _ = env.reset(seed=args.seed)
+    if args.norm_obs:
+        obs_rms.update(raw)
+    obs = tt(norm_obs(raw))
+    step, best, next_eval, next_print, start = 0, -np.inf, args.eval_every, 20_000, time.time()
+    n_updates = args.total_timesteps // batch
+    for it in range(1, n_updates + 1):
+        if args.anneal_lr:
+            opt.param_groups[0]["lr"] = (1 - (it - 1) / n_updates) * args.lr
+        outside = []
+        for t in range(T):
+            with torch.no_grad():
+                a, logp, v = agent.act(obs)
+            b_obs[t], b_act[t], b_logp[t], b_val[t] = obs, a, logp, v
+            a_np = a.cpu().numpy()
+            outside.append((np.abs(a_np) > 1).mean())
+            raw, r, term, trunc, infos = env.step(np.clip(a_np, -1, 1).astype(np.float32))
+            done = term | trunc
+            if args.norm_obs:
+                obs_rms.update(raw)
+            if args.norm_reward:
+                ret = ret * args.gamma + r
+                ret_rms.update(ret)
+                ret[done] = 0.0
+                r = np.clip(r / np.sqrt(ret_rms.var + 1e-8), -10, 10)
+            r = tt(r)
+            if trunc.any():  # bootstrap time-limit truncations from the true final obs
+                idx = np.flatnonzero(trunc & ~term)
+                if len(idx):
+                    fin = tt(norm_obs(real_next_obs(raw, infos, done)[idx]))
+                    with torch.no_grad():
+                        r[idx] += args.gamma * agent.value(fin)
+            b_rew[t], b_done[t] = r, tt(done)
+            obs = tt(norm_obs(raw))
+            tracker.update(infos)
+        step += batch
+
+        with torch.no_grad():
+            next_val = agent.value(obs)
+            adv = torch.zeros_like(b_rew)
+            last = 0
+            for t in reversed(range(T)):
+                nv = next_val if t == T - 1 else b_val[t + 1]
+                nd = 1 - b_done[t]
+                delta = b_rew[t] + args.gamma * nv * nd - b_val[t]
+                last = adv[t] = delta + args.gamma * args.gae_lambda * nd * last
+            ret_t = adv + b_val
+        f_obs, f_act, f_logp = b_obs.reshape(-1, obs_dim), b_act.reshape(-1, act_dim), b_logp.reshape(-1)
+        f_adv, f_ret, f_val = adv.reshape(-1), ret_t.reshape(-1), b_val.reshape(-1)
+
+        clipfracs, stop = [], False
+        for _ in range(args.update_epochs):
+            perm = torch.randperm(batch, device=dev)
+            for s in range(0, batch, mb):
+                i = perm[s : s + mb]
+                d = agent.dist(f_obs[i])
+                newlogp, ent = d.log_prob(f_act[i]).sum(-1), d.entropy().sum(-1)
+                logratio = newlogp - f_logp[i]
+                ratio = logratio.exp()
+                with torch.no_grad():
+                    approx_kl = ((ratio - 1) - logratio).mean()
+                    clipfracs.append(((ratio - 1).abs() > args.clip_coef).float().mean().item())
+                a_ = f_adv[i]
+                a_ = (a_ - a_.mean()) / (a_.std() + 1e-8)
+                pg_loss = torch.max(-a_ * ratio, -a_ * ratio.clamp(1 - args.clip_coef, 1 + args.clip_coef)).mean()
+                v = agent.value(f_obs[i])
+                if args.clip_vloss:
+                    vc = f_val[i] + (v - f_val[i]).clamp(-args.clip_coef, args.clip_coef)
+                    v_loss = 0.5 * torch.max((v - f_ret[i]) ** 2, (vc - f_ret[i]) ** 2).mean()
+                else:
+                    v_loss = 0.5 * ((v - f_ret[i]) ** 2).mean()
+                actor_on = float(it > args.critic_warmup)
+                loss = actor_on * (pg_loss - args.ent_coef * ent.mean()) + args.vf_coef * v_loss
+                opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(agent.parameters(), args.max_grad_norm)
+                opt.step()
+            if args.target_kl is not None and approx_kl.item() > args.target_kl:
                 break
 
-            env_runners = result.get("env_runners", {})
-            mean_reward = env_runners.get("episode_reward_mean", float("nan"))
-            ep_len = env_runners.get("episode_len_mean", float("nan"))
-            sampled = result.get("num_env_steps_sampled", 0)
-            trained = result.get("num_env_steps_trained", 0)
+        ev_var = 1 - ((f_ret - f_val).var() / (f_ret.var() + 1e-8)).item()
+        sps = step / (time.time() - start)
+        m = {"loss/policy": pg_loss.item(), "loss/value": v_loss.item(), "loss/entropy": ent.mean().item(), "loss/approx_kl": approx_kl.item(),
+             "loss/clipfrac": np.mean(clipfracs), "loss/explained_variance": ev_var, "policy/action_std": agent.log_std.clamp(-5, 1).exp().mean().item(),
+             "policy/frac_outside": np.mean(outside), "charts/SPS": sps, "charts/lr": opt.param_groups[0]["lr"]}
+        tr = tracker.stats()
+        logger.log({**tr, **m}, step)
+        if step >= next_print:
+            next_print += 20_000
+            print(f"step {step} sps {sps:.0f} train_ret {tr.get('train/return', float('nan')):.1f} kl {m['loss/approx_kl']:.4f} ev {ev_var:.2f} std {m['policy/action_std']:.2f}", flush=True)
+        if step >= next_eval or it == n_updates:
+            next_eval += args.eval_every
+            ev = evaluate(act_fn, args.env_id, args.eval_episodes, 10_000, **eval_kwargs)
+            logger.log({"eval/return": ev["return"], "eval/success_rate": ev["success_rate"], "eval/length": ev["length"]}, step)
+            print(f"  eval@{step}: return {ev['return']:.1f} +- {ev['return_std']:.1f} success {ev['success_rate']:.2f}", flush=True)
+            if ev["return"] > best:
+                best = ev["return"]
+                logger.save(checkpoint(), "model_best.pt")
+    logger.save(checkpoint(), "model.pt")
+    env.close()
+    logger.close()
 
-            writer.add_scalar("train/episode_reward_mean", mean_reward, iteration)
-            writer.add_scalar("train/episode_len_mean", ep_len, iteration)
-            writer.add_scalar("train/total_sampled", sampled, iteration)
-            writer.add_scalar("train/total_trained", trained, iteration)
-
-            learner = result.get("info", {}).get("learner", {})
-            for policy_id, metrics in learner.items():
-                if not isinstance(metrics, dict):
-                    continue
-                ls = metrics.get("learner_stats", {})
-                for name in ["policy_loss", "vf_loss", "entropy", "kl",
-                             "total_loss", "cur_lr"]:
-                    if name in ls:
-                        writer.add_scalar(f"learner/{policy_id}/{name}", ls[name], iteration)
-
-            custom = env_runners.get("custom_metrics", {})
-            for key in ["goals_scored_t0", "goals_conceded_t0", "goal_difference",
-                        "win", "draw", "loss", "reward_t0"]:
-                mean_key = f"{key}_mean"
-                if mean_key in custom:
-                    writer.add_scalar(f"football/{key}", custom[mean_key], iteration)
-
-            for key, val in custom.items():
-                if key.startswith("rc_") and key.endswith("_mean"):
-                    tag = key[len("rc_"):-len("_mean")]
-                    writer.add_scalar(f"reward/{tag}", val, iteration)
-
-            writer.flush()
-
-            if iteration == 1 or iteration % args.log_interval == 0:
-                goals_for = custom.get("goals_scored_t0_mean", 0)
-                goals_against = custom.get("goals_conceded_t0_mean", 0)
-                win_rate = custom.get("win_mean", 0)
-                draw_rate = custom.get("draw_mean", 0)
-                elapsed = time.time() - start_time
-                print(
-                    f"[it {iteration:4d}] "
-                    f"ts = {timesteps_total:>8d} | "
-                    f"reward = {mean_reward:>6.4f} | "
-                    f"goals = {goals_for:.2f} - {goals_against:.2f} | "
-                    f"win = {win_rate:.1%} | "
-                    f"draw = {draw_rate:.1%} | "
-                    f"{(elapsed/60):.0f} min"
-                )
-
-            if iteration % args.checkpoint_freq == 0:
-                path = algo.save(checkpoint_dir=checkpoint_dir)
-                print(f"  -> checkpoint: {path}")
-
-    except KeyboardInterrupt:
-        print("\nTraining interrupted.")
-
-    path = algo.save(checkpoint_dir=checkpoint_dir)
-    print(f"Final checkpoint: {path}")
-
-    writer.close()
-    algo.stop()
-    ray.shutdown()
 
 if __name__ == "__main__":
     main()
