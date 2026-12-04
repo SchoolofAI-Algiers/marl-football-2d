@@ -32,4 +32,5 @@ def evaluate(act_fn, env_id, n_episodes, seed, **env_kwargs):
         "return_std": float(np.std(rets)),
         "length": float(np.mean(lens)),
         "success_rate": float(np.mean(succ)) if succ else float("nan"),
+        "goal_length": float(np.mean(np.array(lens)[np.array(succ) > 0])) if succ and max(succ) > 0 else float("nan"),
     }

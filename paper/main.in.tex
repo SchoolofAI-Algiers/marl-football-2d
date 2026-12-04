@@ -1,0 +1,41 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.5in,columnsep=0.2in]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[numbers,sort]{natbib}
+\usepackage[font=small,skip=3pt]{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,citecolor=blue!50!black,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\titlespacing*{\section}{0pt}{5pt}{2pt}
+\titlespacing*{\subsection}{0pt}{3pt}{1pt}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{6pt}
+\setlength{\floatsep}{4pt}
+\setlength{\abovedisplayskip}{3pt}
+\setlength{\belowdisplayskip}{3pt}
+
+\title{\vspace{-0.9cm}\large\bfseries Striker vs.\ Keeper: Auditing a Continuous 2D Football Environment\\and Making DDPG, PPO and SAC Learn It\vspace{-0.25cm}}
+\author{\normalsize marl-football-2d project \quad (overnight study, \today)}
+\date{\vspace{-0.9cm}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}\vspace{-4pt}\noindent
+We audit a continuous-control 2D football environment on which PPO and SAC had previously failed, and trace those failures to the environment rather than to the learners: a contact-triggered kick reward that out-paid goals by $\sim$20$\times$, $[0,1]$ action bounds that let Gaussian policies inflate their variance for free, energy-creating collision impulses, and inconsistent team mirroring. After fixing these issues (with a 45-test invariant suite), we define \emph{Striker vs.\ Keeper}: a single learning striker must reach a randomly placed ball and beat a reactive scripted goalkeeper. With truncation-aware bootstrapping and difference-form potential shaping, PPO and SAC reach \textbf{@@PPOA@@} and \textbf{@@SACA@@} success on held-out episodes. DDPG fails out of the box through critic overestimation, actor saturation and dithering exploration; inverting gradients, a LayerNorm critic, 3-step returns and Ornstein--Uhlenbeck noise make it learn (@@DDPGA@@). For reference, a privileged scripted striker scores 49.6\%. We also show that $\gamma$-weighted shaping, although policy-invariant in theory, drives PPO to a non-scoring optimum.
+\vspace{-6pt}\end{abstract}
+
+\input{body}
+
+{\scriptsize\setlength{\bibsep}{0pt}
+\bibliographystyle{abbrvnat}
+\bibliography{refs}}
+
+\end{document}
